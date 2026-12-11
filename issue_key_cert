@@ -5,11 +5,13 @@ umask 077
 if [ $# -lt 4 ] ; then
     echo 'issue_key_cert <CN> <OU> <extension> <key_spec> [SAN_LIST]'
     echo '<extension> - server_cert / usr_cert / ocsp'
-    echo '<key_spec>  - RSA key length (2048, 4096) or EC curve name (prime256v1, secp384r1, secp521r1)'
+    echo '<key_spec>  - RSA key length (2048, 4096), EC curve name (prime256v1, secp384r1, secp521r1),'
+    echo '              or post-quantum ML-DSA-44/65/87, SLH-DSA-SHA2-128s/128f/192s/192f/256s/256f, SLH-DSA-SHAKE-*'
     echo '<SAN_LIST>  - optional comma-separated extra SAN entries as DNS:name or IP:address'
     echo '              (CN is always included as a SAN automatically)'
     echo 'issue_key_cert ftp.example.com "FTP Server" server_cert 2048'
     echo 'issue_key_cert ftp.example.com "FTP Server" server_cert prime256v1'
+    echo 'issue_key_cert ftp.example.com "FTP Server" server_cert ML-DSA-65'
     echo 'issue_key_cert www.example.com "Web Service" server_cert 2048 "DNS:example.com,IP:10.0.0.5"'
     exit 1
 fi
@@ -43,10 +45,13 @@ echo "-----------------------------"
 exec 9>"$INTERMEDIATECA_DIRECTORY/.ca.lock"
 flock 9
 cd $INTERMEDIATECA_DIRECTORY
+if pki_is_pq_key_spec "$4"; then
+    openssl genpkey -algorithm "$4" -out "private/$1.key.pem"
+else
 case "$4" in
     ''|*[!0-9]*)
         if ! openssl ecparam -name "$4" -noout >/dev/null 2>&1; then
-            echo "Invalid key spec '$4': must be an RSA key length (e.g. 2048, 4096) or a known EC curve name (e.g. prime256v1, secp384r1, secp521r1)" >&2
+            echo "Invalid key spec '$4': must be $PKI_KEY_SPEC_HELP" >&2
             exit 1
         fi
         openssl ecparam -name "$4" -genkey -noout -out "private/$1.key.pem"
@@ -55,6 +60,7 @@ case "$4" in
         openssl genrsa -out "private/$1.key.pem" $4
         ;;
 esac
+fi
 chmod 400 "private/$1.key.pem"
 echo "Created Key for $1"
 SAN="DNS:$CN"

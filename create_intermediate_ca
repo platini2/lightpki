@@ -19,10 +19,14 @@ touch index.txt
 touch certs.db
 echo 1000 > serial
 echo 1000 > crlnumber
+if pki_is_pq_key_spec "$INTERMEDIATECA_KEY_SPEC"; then
+    openssl genpkey -algorithm "$INTERMEDIATECA_KEY_SPEC" \
+          -aes256 -pass env:INTERMEDIATECA_PASSPHRASE -out private/intermediate.key.pem
+else
 case "$INTERMEDIATECA_KEY_SPEC" in
     ''|*[!0-9]*)
         if ! openssl ecparam -name "$INTERMEDIATECA_KEY_SPEC" -noout >/dev/null 2>&1; then
-            echo "Invalid INTERMEDIATECA_KEY_SPEC '$INTERMEDIATECA_KEY_SPEC': must be an RSA key length (e.g. 2048, 4096) or a known EC curve name (e.g. prime256v1, secp384r1, secp521r1)" >&2
+            echo "Invalid INTERMEDIATECA_KEY_SPEC '$INTERMEDIATECA_KEY_SPEC': must be $PKI_KEY_SPEC_HELP" >&2
             exit 1
         fi
         openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:"$INTERMEDIATECA_KEY_SPEC" -pkeyopt ec_param_enc:named_curve \
@@ -32,6 +36,7 @@ case "$INTERMEDIATECA_KEY_SPEC" in
         openssl genrsa -aes256 -passout env:INTERMEDIATECA_PASSPHRASE -out private/intermediate.key.pem "$INTERMEDIATECA_KEY_SPEC"
         ;;
 esac
+fi
 echo "Created Intermediate Private Key"
 chmod 400 private/intermediate.key.pem
 INTERMEDIATEDN="/C=$C/ST=$ST/L=$L/O=$O/OU=$OU/CN=$CN/emailAddress=$MAIL"

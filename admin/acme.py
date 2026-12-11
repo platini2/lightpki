@@ -47,9 +47,9 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 
 from cryptography import x509
-from cryptography.exceptions import InvalidSignature
+from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
 from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
+from cryptography.hazmat.primitives.asymmetric import ec, mldsa, padding, rsa
 from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
 from cryptography.x509.oid import ExtensionOID, NameOID
 from flask import Flask, Response, request
@@ -574,6 +574,9 @@ def csr_names(csr):
     return names
 
 
+MLDSA_PUBLIC_KEYS = (mldsa.MLDSA44PublicKey, mldsa.MLDSA65PublicKey, mldsa.MLDSA87PublicKey)
+
+
 def check_csr_key(csr):
     key = csr.public_key()
     if isinstance(key, rsa.RSAPublicKey):
@@ -582,8 +585,10 @@ def check_csr_key(csr):
     elif isinstance(key, ec.EllipticCurvePublicKey):
         if key.curve.name not in ("secp256r1", "secp384r1"):
             raise AcmeError("badCSR", "EC keys must use P-256 or P-384")
+    elif isinstance(key, MLDSA_PUBLIC_KEYS):
+        pass  # post-quantum ML-DSA (FIPS 204)
     else:
-        raise AcmeError("badCSR", "Key must be RSA or ECDSA")
+        raise AcmeError("badCSR", "Key must be RSA, ECDSA or ML-DSA")
 
 
 @app.route("/acme/order/<order_id>/finalize", methods=["POST"])
@@ -602,7 +607,11 @@ def finalize(order_id):
         csr = x509.load_der_x509_csr(der)
     except ValueError:
         fail_order(order_id, "badCSR", "CSR is not a valid DER-encoded request")
-    if not csr.is_signature_valid:
+    try:
+        signature_ok = csr.is_signature_valid
+    except UnsupportedAlgorithm:
+        fail_order(order_id, "badCSR", "Key must be RSA, ECDSA or ML-DSA")
+    if not signature_ok:
         fail_order(order_id, "badCSR", "CSR signature is invalid")
     try:
         check_csr_key(csr)

@@ -61,6 +61,14 @@ KEY_SPECS = {
     "prime256v1": "ECDSA P-256 (prime256v1)",
     "secp384r1": "ECDSA P-384 (secp384r1)",
     "secp521r1": "ECDSA P-521 (secp521r1)",
+    # Post-quantum (NIST FIPS 204 / 205). Few TLS clients accept these yet.
+    "ML-DSA-44": "ML-DSA-44 (post-quantum)",
+    "ML-DSA-65": "ML-DSA-65 (post-quantum)",
+    "ML-DSA-87": "ML-DSA-87 (post-quantum)",
+    "SLH-DSA-SHA2-128s": "SLH-DSA-SHA2-128s (post-quantum)",
+    "SLH-DSA-SHA2-128f": "SLH-DSA-SHA2-128f (post-quantum)",
+    "SLH-DSA-SHA2-192s": "SLH-DSA-SHA2-192s (post-quantum)",
+    "SLH-DSA-SHA2-256s": "SLH-DSA-SHA2-256s (post-quantum)",
 }
 
 EXPIRY_WARNING_DAYS = int(os.environ.get("EXPIRY_WARNING_DAYS", "30"))
@@ -283,6 +291,10 @@ def inspect_cert(cert_path, cn):
     m = re.search(r"ASN1 OID:\s*(\S+)", text)
     if m and m.group(1) in KEY_SPECS:
         key_spec = m.group(1)
+    if key_spec is None:
+        m = re.search(r"Public Key Algorithm:\s*(\S+)", text)
+        if m and m.group(1) in KEY_SPECS:
+            key_spec = m.group(1)
     if key_spec is None:
         m = re.search(r"Public-Key:\s*\((\d+)\s*bit\)", text)
         if m and m.group(1) in KEY_SPECS:

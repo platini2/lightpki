@@ -12,9 +12,10 @@ directories you control.
   `keyUsage`, `extendedKeyUsage`).
 - Issue server, client, and OCSP-signing certificates (`server_cert`,
   `usr_cert`, `ocsp`).
-- RSA (any length) or ECDSA (`prime256v1`, `secp384r1`, `secp521r1`) keys,
-  your choice independently for the root CA, the intermediate CA, and each
-  issued certificate.
+- RSA (any length), ECDSA (`prime256v1`, `secp384r1`, `secp521r1`) or
+  post-quantum ML-DSA / SLH-DSA (NIST FIPS 204 / 205) keys, your choice
+  independently for the root CA, the intermediate CA, and each issued
+  certificate.
 - Wildcard CNs (`*.example.com`).
 - Multiple Subject Alternative Names per certificate — any mix of DNS names
   (including wildcards) and IPv4/IPv6 addresses; the CN is always included
@@ -158,7 +159,7 @@ issue_key_cert <CN> <OU> <extension> <key_spec> [SAN_LIST]
 | `CN` | Common Name / hostname. Letters, digits, `.`, `_`, `-`, or a single leading `*.` wildcard label (e.g. `*.example.com`). |
 | `OU` | Organizational Unit, free text (quote it if it has spaces). |
 | `extension` | `server_cert` (TLS server), `usr_cert` (TLS client), or `ocsp` (OCSP responder signing cert). |
-| `key_spec` | RSA key length (`2048`, `4096`) or an EC curve name (`prime256v1`, `secp384r1`, `secp521r1`). |
+| `key_spec` | RSA key length (`2048`, `4096`), an EC curve name (`prime256v1`, `secp384r1`, `secp521r1`), or a post-quantum algorithm (`ML-DSA-44`, `ML-DSA-65`, `ML-DSA-87`, `SLH-DSA-SHA2-128s`, ...; see "Post-quantum certificates"). |
 | `SAN_LIST` (optional) | Comma-separated extra SAN entries as `DNS:name` or `IP:address`. The CN is always included as a SAN automatically, even if this is omitted. |
 
 Examples:
@@ -166,6 +167,7 @@ Examples:
 ```
 issue_key_cert ftp.example.com "FTP Server" server_cert 2048
 issue_key_cert ftp.example.com "FTP Server" server_cert prime256v1
+issue_key_cert ftp.example.com "FTP Server" server_cert ML-DSA-65
 issue_key_cert "*.example.com" "Web Service" server_cert 2048
 issue_key_cert www.example.com "Web Service" server_cert 2048 "DNS:example.com,IP:10.0.0.5"
 ```
@@ -291,7 +293,7 @@ How it works and what it allows:
   with the same OCSP/CRL URLs as other server certificates, subject
   `OU=ACME`. Only the validated names are included; anything else the CSR
   asks for (extra names, `CA:TRUE`, other extensions) is ignored. RSA
-  (2048+) or ECDSA P-256/P-384 keys.
+  (2048+), ECDSA P-256/P-384 or ML-DSA keys (not SLH-DSA).
 - **Accounts:** any key can register; there is no external account binding,
   so anyone who can reach the ACME port and control a name under the
   allowed domains can get a certificate for it. Keep the port on your
@@ -301,6 +303,65 @@ How it works and what it allows:
   view and revoke them there, but not renew them (their client does that).
 - State (accounts, orders, issued certificates) lives in
   `intermediate/acme/` on the persistent volume.
+
+## Post-quantum certificates
+
+LightPKI can use the NIST post-quantum signature standards, through
+OpenSSL 3.5:
+
+| Key spec | Standard | Notes |
+|---|---|---|
+| `ML-DSA-44`, `ML-DSA-65`, `ML-DSA-87` | FIPS 204 (ML-DSA, formerly Dilithium) | Fast; signatures of 2.4–4.6 KB. The general-purpose choice. |
+| `SLH-DSA-SHA2-128s` / `128f` / `192s` / `192f` / `256s` / `256f`, and the same with `SHAKE` | FIPS 205 (SLH-DSA, formerly SPHINCS+) | Hash-based, very conservative; signatures of 8–50 KB, slow signing (`s` = smaller, `f` = faster). Suits a root that signs rarely. |
+
+Use them anywhere a key spec goes: `issue_key_cert`, the admin UI's key
+menu, and `ROOTCA_KEY_SPEC` / `INTERMEDIATECA_KEY_SPEC`. Renewing a
+certificate keeps its algorithm.
+
+**Post-quantum certificates from your existing CA.** An RSA or ECDSA CA can
+issue ML-DSA or SLH-DSA leaf certificates. The chain is then only as
+quantum-safe as the CA's own RSA/ECDSA signatures, but this is the easy way
+to test post-quantum keys in your applications.
+
+**A fully post-quantum CA.** A CA can't change its key algorithm; you need a
+new hierarchy. Start a second LightPKI with empty volumes, for example:
+
+```
+ROOTCA_KEY_SPEC=ML-DSA-87
+INTERMEDIATECA_KEY_SPEC=ML-DSA-65
+```
+
+LightPKI's own service certificates (OCSP signer, ACME and admin HTTPS)
+keep RSA keys but are signed by the post-quantum CA. CRLs and OCSP
+responses work as usual.
+
+**Who can verify them.** Any client checking a certificate signed with
+ML-DSA or SLH-DSA needs post-quantum support: OpenSSL 3.5 or later does,
+and so does software linked against it (Python, curl, certbot) on systems
+that ship it, such as Debian 13 and Alpine 3.22+. Most browsers, macOS/iOS (LibreSSL and Apple's TLS
+stack), Windows and Java don't yet. With a post-quantum CA, those clients
+can't even reach the ACME server or the HTTPS admin UI. Keep a
+post-quantum CA for clients you control, and keep your current CA for
+everything else.
+
+**ACME.** ACME accepts CSRs with ML-DSA keys. Most clients (certbot
+included) only create RSA or ECDSA keys themselves, but clients that take
+your own CSR can send an ML-DSA one. With certbot, make the key and CSR
+with OpenSSL 3.5 and pass it with `--csr` (certbot's Python `cryptography`
+library must be recent enough to read ML-DSA):
+
+```
+openssl req -new -newkey ML-DSA-65 -nodes -keyout app.key -out app.csr \
+  -subj /CN=app.example.com -addext subjectAltName=DNS:app.example.com
+certbot certonly --standalone --csr app.csr \
+  --server https://acme.example.com:8443/acme/directory
+```
+
+**Key exchange (ML-KEM) is already on.** Independently of certificates,
+LightPKI's HTTPS services (ACME, admin UI) use the hybrid post-quantum key
+exchange `X25519MLKEM768` (FIPS 203) with any client that offers it, such
+as current Chrome, Firefox and OpenSSL 3.5. That protects the traffic
+itself against later decryption, whatever the certificate's algorithm.
 
 ## Trusting the LightPKI root
 
@@ -507,7 +568,7 @@ name, which LibreSSL-based clients reject.
 | `ACME_CERT_DAYS` | `90` | Validity of certificates issued over ACME. |
 | `ROOTCA_DIRECTORY` / `INTERMEDIATECA_DIRECTORY` | — | Where each CA's keys/certs/database live. |
 | `ROOTCA_PASSPHRASE` / `INTERMEDIATECA_PASSPHRASE` | — | Passphrases encrypting each CA's private key. Required (non-empty) or the corresponding `create_*_ca` script refuses to run. |
-| `ROOTCA_KEY_SPEC` / `INTERMEDIATECA_KEY_SPEC` | `4096` | RSA key length or EC curve name (`prime256v1`, `secp384r1`, `secp521r1`) for each CA's own key. Independent per CA -- an EC root can sign an RSA intermediate and vice versa. |
+| `ROOTCA_KEY_SPEC` / `INTERMEDIATECA_KEY_SPEC` | `4096` | RSA key length, EC curve name (`prime256v1`, `secp384r1`, `secp521r1`) or post-quantum algorithm (`ML-DSA-65`, `ML-DSA-87`, `SLH-DSA-SHA2-256s`, ...) for each CA's own key. Used only when the CA is first created. Independent per CA -- an EC root can sign an RSA intermediate and vice versa. |
 | `ROOTCA_DAYS` / `INTERMEDIATECA_DAYS` | `3650` | Validity period (days) for the root/intermediate CA certs themselves. |
 | `OUTPUT_DIRECTORY` | — | Where issued cert/key/chain zip bundles are written. |
 | `C`, `ST`, `L`, `O`, `OU`, `MAIL` | — | Distinguished Name fields shared by both CAs. |

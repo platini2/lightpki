@@ -18,3 +18,16 @@ for _pki_var in C ST L O OU ROOTCN INTERMEDIATECN MAIL DOMAIN; do
     esac
 done
 unset _pki_var _pki_val
+
+# Post-quantum signature algorithms (NIST FIPS 204 ML-DSA, FIPS 205 SLH-DSA),
+# available since OpenSSL 3.5. Usable as a key spec anywhere an RSA length or
+# EC curve name is accepted. Success when $1 names one of them.
+pki_is_pq_key_spec() {
+    case "$1" in
+        ML-DSA-44|ML-DSA-65|ML-DSA-87) return 0 ;;
+        SLH-DSA-SHA2-128[sf]|SLH-DSA-SHA2-192[sf]|SLH-DSA-SHA2-256[sf]) return 0 ;;
+        SLH-DSA-SHAKE-128[sf]|SLH-DSA-SHAKE-192[sf]|SLH-DSA-SHAKE-256[sf]) return 0 ;;
+    esac
+    return 1
+}
+PKI_KEY_SPEC_HELP="an RSA key length (e.g. 2048, 4096), an EC curve name (e.g. prime256v1, secp384r1, secp521r1), or a post-quantum algorithm (ML-DSA-44, ML-DSA-65, ML-DSA-87, SLH-DSA-SHA2-128s, ...)"
